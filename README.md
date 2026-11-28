@@ -11,8 +11,13 @@ The fix: disable x265's NEON assembly (`-DENABLE_ASSEMBLY=OFF`) so the pure-C fa
 - Build time on armhf: roughly 1–2 hours
 
 ## Usage
+```Quick
+curl -fsSL https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S/hb-install.sh | sudo bash
+```
+
 ```bash
-git clone <this-repo> && cd handbrakecli-stretch-armhf   # or download hb-install.sh
+git clone https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S 
+cd handbrakecli-stretch-armhf
 bash hb-install.sh
 ```
 
