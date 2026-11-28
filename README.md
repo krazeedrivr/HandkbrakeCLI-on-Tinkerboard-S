@@ -1,6 +1,6 @@
 # HandBrakeCLI 1.3.0 — Debian Stretch (armhf) installer
 
-Builds and installs a working `HandBrakeCLI` for **Debian Stretch on armhf** (e.g. Raspberry Pi 2/3), where the stock x265 ARM assembly code crashes deterministically during HEVC encoding (`x265_10bit::Search::codeIntraLumaQT()`, ~frame 94–103).
+Builds and installs a working `HandBrakeCLI` for **Debian Stretch on armhf**, specifically the Asus Tinkerboard S, where the stock x265 ARM assembly code crashes deterministically during HEVC encoding (`x265_10bit::Search::codeIntraLumaQT()`, ~frame 94–103).
 
 The fix: disable x265's NEON assembly (`-DENABLE_ASSEMBLY=OFF`) so the pure-C fallback compiles, plus a few contrib/namespace patches that make the build idempotent on Stretch's gcc 4.9 toolchain. Verified by a full encode through the old crash zone.
 
