@@ -20,7 +20,7 @@ OR
 ```bash
 git clone https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S 
 cd handbrakecli-stretch-armhf
-bash hb-install.sh
+sudo bash hb-install.sh
 ```
 
 Run it from whatever directory you like — **all artifacts live in the current directory**:
