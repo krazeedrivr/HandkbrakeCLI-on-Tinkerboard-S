@@ -12,13 +12,13 @@ The fix: disable x265's NEON assembly (`-DENABLE_ASSEMBLY=OFF`) so the pure-C fa
 
 ## Usage
 ```Quick
-curl -fsSL [https://raw.githubusercontent.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S/main/hb-install.sh](https://raw.githubusercontent.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S/main/hb-install.sh) | sudo bash
+curl -fsSL https://raw.githubusercontent.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S/main/hb-install.sh | sudo bash
 ```
 
 OR
 
 ```bash
-git clone [https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S ](https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S.git)
+git clone https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S.git
 cd HandkbrakeCLI-on-Tinkerboard-S 
 sudo bash hb-install.sh
 ```
