@@ -15,6 +15,8 @@ The fix: disable x265's NEON assembly (`-DENABLE_ASSEMBLY=OFF`) so the pure-C fa
 curl -fsSL https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S/hb-install.sh | sudo bash
 ```
 
+OR
+
 ```bash
 git clone https://github.com/krazeedrivr/HandkbrakeCLI-on-Tinkerboard-S 
 cd handbrakecli-stretch-armhf
