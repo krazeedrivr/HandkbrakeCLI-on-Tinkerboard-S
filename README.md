@@ -23,7 +23,7 @@ cd handbrakecli-stretch-armhf
 sudo bash hb-install.sh
 ```
 
-Run it from whatever directory you like — **all artifacts live in the current directory**:
+Run it from whatever directory you like, although my recommendation is not on the emmc — **all artifacts live in the current directory**:
 
 | Directory | Purpose |
 |---|---|
