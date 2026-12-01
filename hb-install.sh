@@ -3,7 +3,9 @@
 # All artifacts live in the CURRENT DIRECTORY — wherever you run it from:
 #   ./hbcli-src      source + build tree  (WORK)
 #   ./handbrakecli   install prefix; binary lands in its bin/  (PREFIX)
-#   ./hb-temp        downloads + build logs  (TDIR)
+#   ./hb-temp        downloads + build logs + apt package manifest  (TDIR)
+#   ./hbcli-src/tools build-only tools (nasm) — kept OUT of the install prefix
+# Stretch is EOL: this script rewrites apt sources to archive.debian.org as needed.
 # Idempotent: safe to re-run; any failure rolls back the whole install.
 
 set -euo pipefail
@@ -12,11 +14,12 @@ HB_TAG="1.3.0"
 PREFIX="${PWD}/handbrakecli"
 WORK="${PWD}/hbcli-src"
 # Temp/log dir — override with TDIR=/some/other/dir if you prefer logs elsewhere
-TDIR="${PWD}/hb-temp"; mkdir -p "$TDIR" || { echo "cannot create $TDIR"; exit 1; }
+TDIR="${PWD}/hb-temp"
 SRC="$WORK/HandBrake"
 X265_DIR="$SRC/build/contrib/x265/x265_3.2.1"
+TOOLS="$WORK/tools"   # build-only tools (nasm) live here, not in the install prefix
 NASM_VER="2.15.05"
-MANIFEST="$HOME/.handbrake-cli.manifest"
+MANIFEST="$TDIR/.apt-manifest"
 
 if [ "$(id -u)" != 0 ]; then SUDO=sudo; else SUDO=''; fi
 export DEBIAN_FRONTEND=noninteractive
@@ -37,18 +40,32 @@ rollback() {
 
 # --- OS guard: this build path was proven on Debian Stretch (9.x) armhf -----
 if [ -f /etc/os-release ]; then . /etc/os-release; fi
-if [ "${ID:-}" != "debian" ] || [[ "${VERSION_ID:-}" != 9.* ]]; then
+if [ "${ID:-}" != "debian" ] || [[ "${VERSION_ID:-}" != 9* ]]; then
   die "Expected Debian Stretch (Debian 9.x) — found ID=${ID:-unknown} VERSION_ID=${VERSION_ID:-unknown}"
 fi
 ARCH=$(uname -m)
 [ "$ARCH" = "armv7l" ] || log "NOTE: expected armhf (armv7l), got $ARCH — continuing, but this build path was proven on armhf"
 
-# --- Backports guard: some deps (x264/x265 dev libs) come from stretch-backports
+# --- Backports guard: some deps (x264/x265 dev libs) come from stretch-backports.
+# Stretch is EOL: deb.debian.org / security.debian.org no longer serve it (404);
+# archive.debian.org does serve stretch + stretch-backports.
+if grep -qE '^[^#]*(deb|security)\.debian\.org/debian' /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null; then
+  log "Stretch is EOL — rewriting dead deb.debian.org/security.debian.org sources to archive.debian.org"
+  $SUDO sed -ri 's#https?://(deb|security)\.debian\.org/debian(-security)?#http://archive.debian.org/debian#g' \
+    /etc/apt/sources.list || die "could not rewrite /etc/apt/sources.list (edit sources.list.d files by hand)"
+fi
 if ! grep -qE '^[^#]*stretch-backports' /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null; then
-  log "backports not enabled — adding stretch-backports apt source"
-  $SUDO bash -c 'echo "deb http://deb.debian.org/debian stretch-backports main" > /etc/apt/sources.list.d/hb-stretch-backports.list' \
+  log "backports not enabled — adding stretch-backports from archive.debian.org"
+  $SUDO bash -c 'echo "deb http://archive.debian.org/debian stretch-backports main" > /etc/apt/sources.list.d/hb-stretch-backports.list' \
     || die "could not add stretch-backports apt source (no sudo?)"
 fi
+if [ ! -f /etc/apt/apt.conf.d/hb-valid-until ]; then
+  # Archive index files are past their Valid-Until; Stretch's apt has no [opt] source
+  # syntax, so disable that check via apt.conf.d instead.
+  $SUDO bash -c 'echo "Acquire::Check-Valid-Until \"false\";" > /etc/apt/apt.conf.d/hb-valid-until' \
+    || die "could not write /etc/apt/apt.conf.d/hb-valid-until"
+fi
+mkdir -p "$TDIR" || { echo "cannot create $TDIR"; exit 1; }
 
 # --- Step 0: ensure WORK/PREFIX dirs exist & are owned by us ------------------
 for d in "$WORK" "$PREFIX"; do
@@ -73,32 +90,32 @@ for p in $APT_PACKAGES; do
 done
 if [ -n "$NEW_PKGS" ]; then
   log "apt installing:$NEW_PKGS"
-  $SUDO apt-get install -y $NEW_PKGS >$TDIR/hb-apt.log 2>&1 || { tail -30 $TDIR/hb-apt.log >&2; die "apt-get install failed"; }
+  $SUDO apt-get install -y $NEW_PKGS >$TDIR/hb-apt.log 2>&1 || { tail -30 "$TDIR/hb-apt.log" >&2; die "apt-get install failed"; }
   echo "$NEW_PKGS" > "$MANIFEST"
 else
   : > "$MANIFEST"
 fi
 
 # --- Step 2: nasm (Stretch apt version is too old for x265) --------------
-log "Step 2/8: nasm $NASM_VER into $PREFIX/bin"
-if [ ! -x "$PREFIX/bin/nasm" ]; then
-  mkdir -p "$WORK/src" "$PREFIX/bin"
+log "Step 2/8: nasm $NASM_VER into $TOOLS (build-only; NOT part of the install)"
+if [ ! -x "$TOOLS/bin/nasm" ]; then
+  mkdir -p "$WORK/src" "$TOOLS/bin"
   curl -fsSL --max-time 600 "https://www.nasm.us/pub/nasm/releasebuilds/${NASM_VER}/nasm-${NASM_VER}.tar.xz" \
-    > $TDIR/hb-nasm.txz || die "nasm download failed (see $TDIR/hb-run.log)"
-  [ "$(md5sum $TDIR/hb-nasm.txz | cut -d' ' -f1)" = "1c9802446d7341c41c21eb98c7859064" ] || die "nasm tarball checksum mismatch"
-  tar xJf $TDIR/hb-nasm.txz -C "$WORK/src" || die "nasm tarball corrupt"
-  ( cd "$WORK/src/nasm-$NASM_VER" && ./configure --prefix="$PREFIX" > $TDIR/hb-nasm-conf.log 2>&1 \
+    > "$TDIR/hb-nasm.txz" || { rm -f "$TDIR/hb-nasm.txz"; die "nasm download failed"; }
+  [ "$(md5sum "$TDIR/hb-nasm.txz" | cut -d' ' -f1)" = "1c9802446d7341c41c21eb98c7859064" ] || die "nasm tarball checksum mismatch"
+  tar xJf "$TDIR/hb-nasm.txz" -C "$WORK/src" || die "nasm tarball corrupt"
+  ( cd "$WORK/src/nasm-$NASM_VER" && ./configure --prefix="$TOOLS" > $TDIR/hb-nasm-conf.log 2>&1 \
     && make -j4 > $TDIR/hb-nasm-make.log 2>&1 && make install >> $TDIR/hb-nasm-make.log 2>&1 ) \
-    || { tail -30 $TDIR/hb-nasm-make.log >&2; die "nasm build failed"; }
+    || { tail -30 "$TDIR/hb-nasm-make.log" >&2; die "nasm build failed"; }
 fi
-export PATH="$PREFIX/bin:$PATH"
+export PATH="$TOOLS/bin:$PATH"
 
 # --- Step 3: HandBrake source --------------------------------------------
 log "Step 3/8: HandBrake $HB_TAG source into $SRC"
 if [ ! -d "$SRC/.git" ]; then
   rm -rf "$SRC" || true
   git clone --depth 1 --branch "$HB_TAG" https://github.com/HandBrake/HandBrake.git \
-    "$SRC" > $TDIR/hb-git.log 2>&1 || { tail -30 $TDIR/hb-git.log >&2; die "git clone failed"; }
+    "$SRC" > $TDIR/hb-git.log 2>&1 || { tail -30 "$TDIR/hb-git.log" >&2; die "git clone failed"; }
 fi
 
 # --- Step 4: contrib module.defs edits (proven state from probe builds) --
@@ -127,7 +144,7 @@ log "Step 5/8: ./configure (prefix=$PREFIX, no numa/gtk/nvenc)"
 # --force: on an incremental re-run the build/ dir already exists and HB's configure refuses
 # to overwrite it without this flag ("ERROR: build directory already exists; use --force"). Harmless on fresh trees.
 ( cd "$SRC" && ./configure --prefix="$PREFIX" --disable-numa --disable-gtk --disable-nvenc --force \
-    > $TDIR/hb-configure.log 2>&1 ) || { tail -30 $TDIR/hb-configure.log >&2; die "configure failed"; }
+    > $TDIR/hb-configure.log 2>&1 ) || { tail -30 "$TDIR/hb-configure.log" >&2; die "configure failed"; }
 
 # --- Step 6: x265 ARM namespace fixes -------------------------------------
 log "Step 6/8: x265 ARM namespace fixes"
@@ -4236,7 +4253,7 @@ if [ ! -d "$X265_DIR" ]; then
   [ -d "$SRC/build/contrib" ] && rm -rf "$SRC/build/contrib" || true
   log "x265 not extracted yet — warmup make to fetch/extract contribs (may fail at x265 ARM compile; that is expected)"
   ( cd "$SRC/build" && make build ) > $TDIR/hb-make-warm.log 2>&1 || true
-  [ -d "$X265_DIR" ] || { tail -40 $TDIR/hb-make-warm.log >&2; die "warmup make did not extract x265 (see $TDIR/hb-make-warm.log)"; }
+  [ -d "$X265_DIR" ] || { tail -40 "$TDIR/hb-make-warm.log" >&2; die "warmup make did not extract x265 (see $TDIR/hb-make-warm.log)"; }
 fi
 
 # CMakeLists.txt: proven edits from probe17 state
@@ -4251,10 +4268,12 @@ fi
 
 # ARM .S tree: verified combined patch (byte-for-byte proven against probe builds)
 if ( cd "$X265_DIR" && patch --dry-run -p1 < "$WORK/x265-arm.patch" ) >/dev/null 2>&1; then
-  ( cd "$X265_DIR" && patch -p1 < "$WORK/x265-arm.patch" ) > $TDIR/hb-x265-patch.log 2>&1 \
-    || { tail -30 $TDIR/hb-x265-patch.log >&2; die "x265 ARM patch failed"; }
+  ( cd "$X265_DIR" && patch -p1 < "$WORK/x265-arm.patch" ) > "$TDIR/hb-x265-patch.log" 2>&1 \
+    || { tail -30 "$TDIR/hb-x265-patch.log" >&2; die "x265 ARM patch failed"; }
+elif ( cd "$X265_DIR" && patch --dry-run -R -p1 < "$WORK/x265-arm.patch" ) >/dev/null 2>&1; then
+  log "ARM patch already applied (reverse dry-run clean — verified, skipping)"
 else
-  log "ARM patch already applied (or tree state unexpected — check $TDIR/hb-make-warm.log)"
+  log "WARN: ARM patch neither applies nor reverses cleanly — tree state unexpected; build may still succeed (assembly is OFF). Check $TDIR/hb-make-warm.log if make later fails."
 fi
 
 # Build fix run-4 (link stage): with ARM assembly OFF, cpu.cpp still references
@@ -4288,7 +4307,7 @@ log "x265 build/install stamps cleared — step 7 will rebuild x265 variants inc
 # --- Step 7: make build ----------------------------------------------------
 log "Step 7/8: make build (-j4) — the long step"
 ( cd "$SRC/build" && make -j4 build ) > $TDIR/hb-make.log 2>&1 \
-  || { tail -60 $TDIR/hb-make.log >&2; die "make failed (see $TDIR/hb-make.log)"; }
+  || { tail -60 "$TDIR/hb-make.log" >&2; die "make failed (see $TDIR/hb-make.log)"; }
 [ -x "$SRC/build/HandBrakeCLI" ] || die "HandBrakeCLI binary not produced by make build"
 
 # --- Step 8: install -------------------------------------------------------
@@ -4301,13 +4320,17 @@ V="$WORK/verify"
 smoke() {
   rm -rf "$V"; mkdir -p "$V"
   ffmpeg -hide_banner -f lavfi -i "testsrc=s=640x360:r=25" -t 10 -y "$V/src.mp4" \
-    > $TDIR/hb-smoke-src.log 2>&1 || { tail -20 $TDIR/hb-smoke-src.log >&2; return 1; }
+    > $TDIR/hb-smoke-src.log 2>&1 || { tail -20 "$TDIR/hb-smoke-src.log" >&2; return 1; }
+  # --crop 0:0:0:0 is REQUIRED: default auto-crop trims the lavfi testsrc to
+  # ~58x32, below x265's minimum CTU -> "Picture size must be at least one CTU"
+  # (work result=3) on every run. 250 frames also cover the original crash zone
+  # (frames 94-103). Expect a few minutes on armhf (pure-C x265) — that is normal.
   if ! "$PREFIX/bin/HandBrakeCLI" --input "$V/src.mp4" --output "$V/out.mkv" \
-    --format mkv --encoder "H.265 (x265)" -q 18 > $TDIR/hb-smoke.log 2>&1; then
-    tail -30 $TDIR/hb-smoke.log >&2
+    --format mkv --encoder "H.265 (x265)" -q 18 --crop 0:0:0:0 > $TDIR/hb-smoke.log 2>&1; then
+    tail -30 "$TDIR/hb-smoke.log" >&2
     return 1
   fi
-  [ -s "$V/out.mkv" ] || { tail -30 $TDIR/hb-smoke.log >&2; return 1; }
+  [ -s "$V/out.mkv" ] || { tail -30 "$TDIR/hb-smoke.log" >&2; return 1; }
 }
 
 # --- Post-install verification -------------------------------------------------
